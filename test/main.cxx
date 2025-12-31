@@ -214,10 +214,10 @@ TEST_CASE("basic", "[parse]") {
     auto tokens = bfjit::parse("><+-.,[]");
 
     CHECK_THAT(tokens, check_ir_tokens{{
-        {output},
-        {input},
-        {right_paren},
-        {left_paren},
+        {0, output},
+        {0, input},
+        {0, right_paren},
+        {0, left_paren},
     }});
 }
 TEST_CASE("compressed tokens", "[parse]") {
@@ -225,14 +225,14 @@ TEST_CASE("compressed tokens", "[parse]") {
 
     auto tokens = bfjit::parse("++<<<+++-----...,,[+++--]");
     CHECK_THAT(tokens, check_ir_tokens{{
-        {add_value, 0, 2},
-        {add_value, -3, 254},
-        {output, -3},
-        {output, -3},
-        {output, -3},
-        {input, -3},
-        {input, -3},
-        {set_value, -3, 0},
+        {0, add_value, 2},
+        {-3, add_value, 254},
+        {-3, output},
+        {-3, output},
+        {-3, output},
+        {-3, input},
+        {-3, input},
+        {-3, set_value, 0},
     }});
 }
 
@@ -242,41 +242,41 @@ TEST_CASE("inc/dec overflow", "[parse]") {
     {
         tokens = bfjit::parse(std::string(254, '+'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 254}
+            {0, add_value, 254}
         }});
         tokens = bfjit::parse(std::string(254, '-'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 2}
+            {0, add_value, 2}
         }});
     }
     {
         tokens = bfjit::parse(std::string(256, '+'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 0}
+            {0, add_value, 0}
         }});
         tokens = bfjit::parse(std::string(256, '-'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 0}
+            {0, add_value, 0}
         }});
     }
     {
         tokens = bfjit::parse(std::string(257, '+'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 1}
+            {0, add_value, 1}
         }});
         tokens = bfjit::parse(std::string(257, '-'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 255}
+            {0, add_value, 255}
         }});
     }
     {
         tokens = bfjit::parse(std::string(267, '+'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 11}
+            {0, add_value, 11}
         }});
         tokens = bfjit::parse(std::string(267, '-'));
         CHECK_THAT(tokens, check_ir_tokens{{
-            {add_value, 0, 245}
+            {0, add_value, 245}
         }});
     }
 }
@@ -286,18 +286,18 @@ TEST_CASE("loops", "[parse]") {
     {
         auto tokens = bfjit::parse("[][][]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {right_paren, 0},
-            {left_paren, 0},
-            {right_paren, 0},
-            {left_paren, 0},
-            {right_paren, 0},
-            {left_paren, 0},
+            {0, right_paren},
+            {0, left_paren},
+            {0, right_paren},
+            {0, left_paren},
+            {0, right_paren},
+            {0, left_paren},
         }});
     }
     {
         auto tokens = bfjit::parse("[+++-<>]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {set_value, 0, 0}
+            {0, set_value, 0}
         }});
     }
 }
@@ -307,43 +307,43 @@ TEST_CASE("nested loops", "[parse]") {
     {
         auto tokens = bfjit::parse("[[]]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {right_paren, 0},
-            {right_paren, 0},
-            {left_paren, 0},
-            {left_paren, 0},
+            {0, right_paren},
+            {0, right_paren},
+            {0, left_paren},
+            {0, left_paren},
         }});
     }
     {
         auto tokens = bfjit::parse("[++[]]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {right_paren, 0},
-            {add_value, 0, 2},
-            {right_paren, 0},
-            {left_paren, 0},
-            {left_paren, 0},
+            {0, right_paren},
+            {0, add_value, 2},
+            {0, right_paren},
+            {0, left_paren},
+            {0, left_paren},
         }});
     }
     {
         auto tokens = bfjit::parse("[++[--]<<<]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {right_paren, 0},
-            {set_value, 0, 0},
-            {move_ptr, -3},
-            {left_paren, 0},
+            {0, right_paren},
+            {0, set_value, 0},
+            {-3, move_ptr},
+            {0, left_paren},
         }});
     }
     {
         auto tokens = bfjit::parse("[++[.[--]<<<],]");
         CHECK_THAT(tokens, check_ir_tokens{{
-            {right_paren, 0},
-            {add_value, 0, 2},
-            {right_paren, 0},
-            {output, 0},
-            {set_value, 0, 0},
-            {move_ptr, -3},
-            {left_paren, 0},
-            {input, 0},
-            {left_paren, 0},
+            {0, right_paren},
+            {0, add_value, 2},
+            {0, right_paren},
+            {0, output},
+            {0, set_value, 0},
+            {-3, move_ptr},
+            {0, left_paren},
+            {0, input},
+            {0, left_paren},
         }});
     }
 }
@@ -352,53 +352,53 @@ TEST_CASE("optimized", "[parse]") {
     using enum bfjit::ir_token::token_type;
 
     CHECK_THAT(bfjit::parse("+++--"), check_ir_tokens{{
-        {add_value, 0, 1}
+        {0, add_value, 1}
     }});
     CHECK_THAT(bfjit::parse("++-->."), check_ir_tokens{{
-        {output, 1}
+        {1, output}
     }});
     CHECK_THAT(bfjit::parse("++--++"), check_ir_tokens{{
-        {add_value, 0, 2}
+        {0, add_value, 2}
     }});
     CHECK_THAT(bfjit::parse("+-+-+-+-+-+-+-+-+-+-+-+-+-+-+->."), check_ir_tokens{{
-        {output, 1}
+        {1, output}
     }});
     CHECK_THAT(bfjit::parse("++++------++++++++++"), check_ir_tokens{{
-        {add_value, 0, 8}
+        {0, add_value, 8}
     }});
     CHECK_THAT(bfjit::parse("---++++------++++++++++"), check_ir_tokens{{
-        {add_value, 0, 5}
+        {0, add_value, 5}
     }});
     CHECK_THAT(bfjit::parse("----+++-++>+++-"), check_ir_tokens{{
-        {add_value, 1, 2}
+        {1, add_value, 2}
     }});
     CHECK_THAT(bfjit::parse("[-]"), check_ir_tokens{{
-        {set_value, 0, 0}
+        {0, set_value, 0}
     }});
     CHECK_THAT(bfjit::parse("[-]+"), check_ir_tokens{{
-        {set_value, 0, 1}
+        {0, set_value, 1}
     }});
     CHECK_THAT(bfjit::parse("[-]---"), check_ir_tokens{{
-        {set_value, 0, 253}
+        {0, set_value, 253}
     }});
     CHECK_THAT(bfjit::parse("[-]---++"), check_ir_tokens{{
-        {set_value, 0, 255}
+        {0, set_value, 255}
     }});
     CHECK_THAT(bfjit::parse("++++[-]--++"), check_ir_tokens{{
-        {set_value, 0, 0}
+        {0, set_value, 0}
     }});
     CHECK_THAT(bfjit::parse("+[-]---++[+++]++++"), check_ir_tokens{{
-        {set_value, 0, 4}
+        {0, set_value, 4}
     }});
     CHECK_THAT(bfjit::parse("++++,++"), check_ir_tokens{{
-        {input, 0},
-        {add_value, 0, 2},
+        {0, input},
+        {0, add_value, 2},
     }});
     CHECK_THAT(bfjit::parse("[[-]+++]"), check_ir_tokens{{
-        {set_value, 0, 0},
+        {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("[++]-----[[-]+++]"), check_ir_tokens{{
-        {set_value, 0, 0},
+        {0, set_value, 0},
     }});
 }
 

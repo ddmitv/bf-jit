@@ -18,8 +18,8 @@ struct ir_token {
         set_value,
     };
 
-    token_type type;
     std::int16_t offset = 0;
+    token_type type;
     std::uint8_t value = 0;
 
     bool operator==(const ir_token& rhs) const = default;

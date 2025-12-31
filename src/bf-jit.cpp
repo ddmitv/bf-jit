@@ -141,21 +141,21 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
                 // merge set_value and add_value
                 tokens.back().value += arg_value;
             } else {
-                tokens.emplace_back(add_value, offset, arg_value);
+                tokens.emplace_back(offset, add_value, arg_value);
             }
         } else if (code[i] == '.') {
             i += 1;
-            tokens.emplace_back(output, offset);
+            tokens.emplace_back(offset, output);
         } else if (code[i] == ',') {
             i += 1;
             if (tokens.size() >= 1 && tokens.back().offset == offset && (tokens.back().type == add_value || tokens.back().type == set_value)) {
                 // remove useless operations (the result is anyway overwritten by ',')
                 tokens.pop_back();
             }
-            tokens.emplace_back(input, offset);
+            tokens.emplace_back(offset, input);
         } else if (code[i] == '[') {
             i += 1;
-            tokens.emplace_back(right_paren, offset);
+            tokens.emplace_back(offset, right_paren);
             jump_move_ptr_offsets.emplace_back(offset);
         } else if (code[i] == ']') {
             const std::int16_t old_offset = offset;
@@ -177,12 +177,12 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
                 if (tokens.size() >= 1 && tokens.back().offset == offset && (tokens.back().type == add_value || tokens.back().type == set_value)) {
                     tokens.pop_back();
                 }
-                tokens.emplace_back(set_value, offset, std::uint8_t{0});
+                tokens.emplace_back(offset, set_value, std::uint8_t{0});
             } else {
                 if (old_offset != offset) {
-                    tokens.emplace_back(move_ptr, std::int16_t(old_offset - offset));
+                    tokens.emplace_back(std::int16_t(old_offset - offset), move_ptr);
                 }
-                tokens.emplace_back(left_paren, offset);
+                tokens.emplace_back(offset, left_paren);
             }
         }
     }
