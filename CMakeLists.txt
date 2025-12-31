@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 4.0 FATAL_ERROR)
+
+project(bf-jit VERSION 0.0.0 LANGUAGES CXX)
+
+function(util_add_warnings target)
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        set(compiler_opts /Wall /permissive- /wd4820 /wd4514 /wd5045 /wd5039 /wd4625 /wd4626 /wd5027)
+    else()
+        set(compiler_opts
+            -Wall -Wextra -Wpedantic -Wunused -Wold-style-cast -Wshadow -Wcast-align -Wconversion -Wcast-qual -Wctor-dtor-privacy -Winit-self
+            -Woverloaded-virtual -Wsign-conversion -Wsign-promo -Wstrict-overflow=5)
+    endif()
+    target_compile_options(${target} PRIVATE ${compiler_opts})
+    set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR TRUE LINK_WARNING_AS_ERROR TRUE)
+endfunction()
+
+add_library(bf-jit
+    "src/bf-jit.cpp"
+    "include/bf-jit.hpp"
+)
+target_include_directories(bf-jit PUBLIC "include/")
+target_compile_features(bf-jit PUBLIC cxx_std_20)
+util_add_warnings(bf-jit)
+
+add_subdirectory(test)
