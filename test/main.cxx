@@ -18,6 +18,7 @@ namespace snitch {
         case right_paren: return append(ss, "right_paren@", tok.offset);
         case left_paren: return append(ss, "left_paren@", tok.offset);
         case set_value: return append(ss, "set_value(", tok.value, ")@", tok.offset);
+        case mul_value: return append(ss, "mul_value(*", tok.value, ", @", tok.src_offset, ")@", tok.offset);
         default: return false;
         }
     }
@@ -400,6 +401,43 @@ TEST_CASE("optimized", "[parse]") {
     CHECK_THAT(bfjit::parse("[++]-----[[-]+++]"), check_ir_tokens{{
         {0, set_value, 0},
     }});
+    CHECK_THAT(bfjit::parse("+++[>+>+++<<-]"), check_ir_tokens{{
+        {0, add_value, 3},
+        {1, mul_value, 1, 0},
+        {2, mul_value, 3, 0},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+[>+<-]"), check_ir_tokens{{
+        {0, add_value, 1},
+        {1, mul_value, 1, 0},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+[->>+<<]"), check_ir_tokens{{
+        {0, add_value, 1},
+        {2, mul_value, 1, 0},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+[->--<+-]"), check_ir_tokens{{
+        {0, add_value, 1},
+        {1, mul_value, 254, 0},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+++>+<[>+-<-]"), check_ir_tokens{{
+        {0, add_value, 3},
+        {1, add_value, 1},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+++>+<[>+-<>>+<<-]"), check_ir_tokens{{
+        {0, add_value, 3},
+        {1, add_value, 1},
+        {2, mul_value, 1, 0},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("[-]+++[>+++++<-]>"), check_ir_tokens{{
+        {0, set_value, 3},
+        {1, mul_value, 5, 0},
+        {0, set_value, 0}
+    }});
 }
 
 TEST_CASE("general", "[executing]") {
@@ -449,10 +487,57 @@ TEST_CASE("general", "[executing]") {
     CHECK(exec_bf("++++++[-]") == check_bf_array_state{{0}});
     CHECK(exec_bf("++++++[--]") == check_bf_array_state{{0}});
 
+    // mul_value
     CHECK(exec_bf("+++[>+<-]") == check_bf_array_state{{0, 3}});
+    CHECK(exec_bf("+++[>++<-]") == check_bf_array_state{{0, 6}});
+    CHECK(exec_bf("+++[>--<-]") == check_bf_array_state{{0, 250}});
+    CHECK(exec_bf("----[>++<-]") == check_bf_array_state{{0, 248}});
+    CHECK(exec_bf("+++[>+++<-]") == check_bf_array_state{{0, 9}});
+    CHECK(exec_bf("+++[>++++<-]") == check_bf_array_state{{0, 12}});
+    CHECK(exec_bf("+++[>+++++<-]") == check_bf_array_state{{0, 15}});
+    CHECK(exec_bf("----[>+++++<-]") == check_bf_array_state{{0, 236}});
+    CHECK(exec_bf("+++[>++++++<-]") == check_bf_array_state{{0, 18}});
+    CHECK(exec_bf("+++[>+++++++<-]") == check_bf_array_state{{0, 21}});
+    CHECK(exec_bf("-[>+++++++<-]") == check_bf_array_state{{0, 249}});
+    CHECK(exec_bf("+++[>++++++++<-]") == check_bf_array_state{{0, 24}});
+    CHECK(exec_bf("+++[>+++++++++<-]") == check_bf_array_state{{0, 27}});
+    CHECK(exec_bf("+++[>++++++++++<-]") == check_bf_array_state{{0, 30}});
+    CHECK(exec_bf("--[>++++++++++<-]") == check_bf_array_state{{0, 236}});
+    CHECK(exec_bf("+++[>+++++++++++<-]") == check_bf_array_state{{0, 33}});
+    CHECK(exec_bf("+++++++[>++++++++++++++++<-]") == check_bf_array_state{{0, 112}});
+    CHECK(exec_bf("+++++++[>++++++++++++++++++++++++++++++++<-]") == check_bf_array_state{{0, 224}});
+    CHECK(exec_bf("-------[>++++++++++++++++<-]") == check_bf_array_state{{0, 144}});
+    CHECK(exec_bf("-------[>++++++++++++++++++++++++++++++++<-]") == check_bf_array_state{{0, 32}});
+    CHECK(exec_bf("+++[>-<-]") == check_bf_array_state{{0, uint8_t(-3)}});
+    CHECK(exec_bf("+++[>--<-]") == check_bf_array_state{{0, uint8_t(-6)}});
+    CHECK(exec_bf("----[>--<-]") == check_bf_array_state{{0, 8}});
+    CHECK(exec_bf("+++[>---<-]") == check_bf_array_state{{0, uint8_t(-9)}});
+    CHECK(exec_bf("+++[>----<-]") == check_bf_array_state{{0, uint8_t(-12)}});
+    CHECK(exec_bf("+++[>-----<-]") == check_bf_array_state{{0, uint8_t(-15)}});
+    CHECK(exec_bf("----[>-----<-]") == check_bf_array_state{{0, 20}});
+    CHECK(exec_bf("+++[>------<-]") == check_bf_array_state{{0, uint8_t(-18)}});
+    CHECK(exec_bf("+++[>-------<-]") == check_bf_array_state{{0, uint8_t(-21)}});
+    CHECK(exec_bf("-[>-------<-]") == check_bf_array_state{{0, 7}});
+    CHECK(exec_bf("+++[>--------<-]") == check_bf_array_state{{0, uint8_t(-24)}});
+    CHECK(exec_bf("+++[>---------<-]") == check_bf_array_state{{0, uint8_t(-27)}});
+    CHECK(exec_bf("+++[>----------<-]") == check_bf_array_state{{0, uint8_t(-30)}});
+    CHECK(exec_bf("--[>----------<-]") == check_bf_array_state{{0, 20}});
+    CHECK(exec_bf("+++[>-----------<-]") == check_bf_array_state{{0, uint8_t(-33)}});
+    CHECK(exec_bf("+++++++[>----------------<-]") == check_bf_array_state{{0, 144}});
+    CHECK(exec_bf("+++++++[>--------------------------------<-]") == check_bf_array_state{{0, 32}});
+    CHECK(exec_bf("-------[>----------------<-]") == check_bf_array_state{{0, 112}});
+    CHECK(exec_bf("-------[>--------------------------------<-]") == check_bf_array_state{{0, 224}});
+    CHECK(exec_bf("-[>+++<-]") == check_bf_array_state{{0, 253}});
+    CHECK(exec_bf("++>+<[>+-<-]") == check_bf_array_state{{0, 1}});
+    CHECK(exec_bf("+[->--<+-]") == check_bf_array_state{{0, 254}});
+    CHECK(exec_bf("++[->--<+-]") == check_bf_array_state{{0, 252}});
+    CHECK(exec_bf("+++[->--<+-]") == check_bf_array_state{{0, 250}});
     CHECK(exec_bf("++++[>++<-]") == check_bf_array_state{{0, 8}});
     CHECK(exec_bf("++++[>+>+<<-]") == check_bf_array_state{{0, 4, 4}});
     CHECK(exec_bf("++++[>+>++<<-]") == check_bf_array_state{{0, 4, 8}});
+    CHECK(exec_bf("+++>++<[>+++<-]") == check_bf_array_state{{0, 11}});
+    CHECK(exec_bf("++++>++<[>---<>>+<<-]") == check_bf_array_state{{0, 246, 4}});
+    CHECK(exec_bf("+++++>++<>>----<<[>---<>>+<<><<>>>>++++++<<<-]+++") == check_bf_array_state{{3, 243, 1, 30}});
 
     CHECK(exec_bf(">+<++++[-]") == check_bf_array_state{{0, 1}});
     CHECK(exec_bf("+>+>+>+>+<<<<[>]+++") == check_bf_array_state{{1, 1, 1, 1, 1, 3}});
@@ -485,7 +570,6 @@ TEST_CASE("general", "[executing]") {
 
     // https://www.reddit.com/r/brainfuck/comments/f25ddg/comment/fhe9l42
     CHECK(exec_bf(">+[[<+>>+>+<<-]>]") == check_bf_array_state{{1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233}});
-
 
     // moves the value of the current cell (cell0) two cells to the right (cell2)
     CHECK(exec_bf("+++++>>[-]<<[->>+<<]") == check_bf_array_state{{0, 0, 5}});

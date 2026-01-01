@@ -117,6 +117,11 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
     std::vector<std::int16_t> jump_move_ptr_offsets;
     std::int16_t offset = 0;
 
+    bool can_optimize_multiplication = false;
+    std::uint8_t loop_counter_cell_add = 0;
+    std::size_t last_loop_start = 0;
+    std::vector<ir_token> mul_tokens;
+
     for (std::size_t i = 0; i < code.size();) {
         if (code[i] == '>' || code[i] == '<') {
             const char current_ch = code[i];
@@ -143,9 +148,25 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
             } else {
                 tokens.emplace_back(offset, add_value, arg_value);
             }
+            if (can_optimize_multiplication) {
+                const std::int16_t loop_start_offset = jump_move_ptr_offsets.back();
+                if (offset == loop_start_offset) {
+                    loop_counter_cell_add += arg_value;
+                } else {
+                    if (mul_tokens.size() >= 1 && mul_tokens.back().offset == offset) {
+                        mul_tokens.back().value += arg_value;
+                        if (mul_tokens.back().value == 0) {
+                            mul_tokens.pop_back();
+                        }
+                    } else {
+                        mul_tokens.emplace_back(offset, mul_value, arg_value, loop_start_offset);
+                    }
+                }
+            }
         } else if (code[i] == '.') {
             i += 1;
             tokens.emplace_back(offset, output);
+            can_optimize_multiplication = false;
         } else if (code[i] == ',') {
             i += 1;
             if (tokens.size() >= 1 && tokens.back().offset == offset && (tokens.back().type == add_value || tokens.back().type == set_value)) {
@@ -153,10 +174,16 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
                 tokens.pop_back();
             }
             tokens.emplace_back(offset, input);
+            can_optimize_multiplication = false;
         } else if (code[i] == '[') {
             i += 1;
+            last_loop_start = tokens.size();
             tokens.emplace_back(offset, right_paren);
             jump_move_ptr_offsets.emplace_back(offset);
+
+            can_optimize_multiplication = true;
+            loop_counter_cell_add = 0;
+            mul_tokens.clear();
         } else if (code[i] == ']') {
             const std::int16_t old_offset = offset;
             offset = jump_move_ptr_offsets.back();
@@ -165,7 +192,12 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
             i += 1;
             // infinite loops are UB
             // [++], [---] and [[-]++] are optimized to set_value(0)
-            if (tokens.size() >= 2
+            if (can_optimize_multiplication && old_offset == offset && loop_counter_cell_add == 255 && !mul_tokens.empty()) {
+                const auto loop_tok_width = std::ptrdiff_t(tokens.size() - last_loop_start);
+                tokens.erase(tokens.end() - loop_tok_width, tokens.end());
+                tokens.insert(tokens.end(), mul_tokens.begin(), mul_tokens.end());
+                tokens.emplace_back(offset, set_value, std::uint8_t(0));
+            } else if (tokens.size() >= 2
                 && tokens.back().offset == old_offset && (tokens.back().type == add_value || tokens.back().type == set_value)
                 && tokens[tokens.size() - 2].type == right_paren
                 ) {
@@ -184,6 +216,7 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
                 }
                 tokens.emplace_back(offset, left_paren);
             }
+            can_optimize_multiplication = false;
         }
     }
     return tokens;
@@ -304,6 +337,99 @@ jit_function compile(const std::vector<ir_token>& tokens) noexcept {
             } else {
                 // mov byte ptr [rdi + disp32], imm8
                 code_mem.write(std::byte{0xC6}, std::byte{0x87}, std::int32_t{token.offset}, std::uint8_t{token.value});
+            }
+        } else if (token.type == mul_value) {
+            if (token.src_offset == 0) {
+                // movzx eax, byte ptr [rdi]
+                code_mem.write(std::byte{0x0F}, std::byte{0xB6}, std::byte{0x07});
+            } else if (std::in_range<std::int8_t>(token.src_offset)) {
+                // movzx eax, byte ptr [rdi + disp8]
+                code_mem.write(std::byte{0x0F}, std::byte{0xB6}, std::byte{0x47}, static_cast<std::int8_t>(token.src_offset));
+            } else {
+                // movzx eax, byte ptr [rdi + disp32]
+                code_mem.write(std::byte{0x0F}, std::byte{0xB6}, std::byte{0x87}, std::int32_t{token.src_offset});
+            }
+            const std::uint8_t abs_tok_value = std::uint8_t(std::abs(std::int8_t(token.value)));
+            bool result_already_negated = false;
+            if (abs_tok_value == 2) {
+                // add al, al
+                code_mem.write(std::byte{0x00}, std::byte{0xC0});
+            } else if (abs_tok_value == 3) {
+                // lea eax, [rax + 2*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0x40});
+            } else if (abs_tok_value != 1 && std::has_single_bit(abs_tok_value)) {
+                // shl al, imm8
+                code_mem.write(std::byte{0xC0}, std::byte{0xE0}, static_cast<std::uint8_t>(std::bit_width(abs_tok_value) - 1));
+            } else if (abs_tok_value == 5) {
+                // lea eax, [rax + 4*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0x80});
+            } else if (abs_tok_value == 6) {
+                // add eax, eax
+                code_mem.write(std::byte{0x01}, std::byte{0xC0});
+                // lea eax, [rax + 2*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0x40});
+            } else if (token.value == 7) {
+                // lea ecx, [8*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x0C}, std::byte{0xC5}, std::int32_t{0});
+                // sub ecx, eax
+                code_mem.write(std::byte{0x29}, std::byte{0xC1});
+            } else if (token.value == std::uint8_t(-7)) {
+                // lea ecx, [8*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x0C}, std::byte{0xC5}, std::int32_t{0});
+                // sub eax, ecx
+                code_mem.write(std::byte{0x29}, std::byte{0xC8});
+                result_already_negated = true;
+            } else if (abs_tok_value == 9) {
+                // lea eax, [rax + 8*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0xC0});
+            } else if (abs_tok_value == 10) {
+                // add eax, eax
+                code_mem.write(std::byte{0x01}, std::byte{0xC0});
+                // lea eax, [rax + 4*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0x80});
+            } else if (abs_tok_value == 11) {
+                // lea ecx, [rax + 4*rax]
+                code_mem.write(std::byte{0x8D}, std::byte{0x0C}, std::byte{0x80});
+                // lea eax, [rax + 2*rcx]
+                code_mem.write(std::byte{0x8D}, std::byte{0x04}, std::byte{0x48});
+            } else if (abs_tok_value != 1) {
+                // imul eax, eax, imm8
+                code_mem.write(std::byte{0x6B}, std::byte{0xC0}, std::bit_cast<std::int8_t>(token.value));
+                result_already_negated = true;
+            }
+            if (std::int8_t(token.value) < 0 && !result_already_negated) {
+                if (token.offset == 0) {
+                    // sub byte ptr [rdi], al
+                    code_mem.write(std::byte{0x28}, std::byte{0x07});
+                } else if (std::in_range<std::int8_t>(token.offset)) {
+                    // sub byte ptr [rdi + disp8], al
+                    code_mem.write(std::byte{0x28}, std::byte{0x47}, static_cast<std::int8_t>(token.offset));
+                } else {
+                    // sub byte ptr [rdi + disp32], al
+                    code_mem.write(std::byte{0x28}, std::byte{0x87}, std::int32_t{token.offset});
+                }
+            } else if (token.value == 7) {
+                if (token.offset == 0) {
+                    // add byte ptr [rdi], cl
+                    code_mem.write(std::byte{0x00}, std::byte{0x0F});
+                } else if (std::in_range<std::int8_t>(token.offset)) {
+                    // add byte ptr [rdi + disp8], cl
+                    code_mem.write(std::byte{0x00}, std::byte{0x4F}, static_cast<std::int8_t>(token.offset));
+                } else {
+                    // add byte ptr [rdi + disp32], cl
+                    code_mem.write(std::byte{0x00}, std::byte{0x8F}, std::int32_t{token.offset});
+                }
+            } else {
+                if (token.offset == 0) {
+                    // add byte ptr [rdi], al
+                    code_mem.write(std::byte{0x00}, std::byte{0x07});
+                } else if (std::in_range<std::int8_t>(token.offset)) {
+                    // add byte ptr [rdi + disp8], al
+                    code_mem.write(std::byte{0x00}, std::byte{0x47}, static_cast<std::int8_t>(token.offset));
+                } else {
+                    // add byte ptr [rdi + disp32], al
+                    code_mem.write(std::byte{0x00}, std::byte{0x87}, std::int32_t{token.offset});
+                }
             }
         }
     }

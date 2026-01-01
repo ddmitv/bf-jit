@@ -16,13 +16,15 @@ struct ir_token {
         left_paren,
 
         set_value,
+        mul_value,
     };
 
     std::int16_t offset = 0;
     token_type type;
     std::uint8_t value = 0;
+    std::int16_t src_offset = 0;
 
-    bool operator==(const ir_token& rhs) const = default;
+    bool operator==(const ir_token&) const = default;
 };
 
 class jit_function {
