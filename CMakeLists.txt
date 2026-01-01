@@ -14,6 +14,8 @@ function(util_add_warnings target)
     set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR TRUE LINK_WARNING_AS_ERROR TRUE)
 endfunction()
 
+set(CMAKE_CXX_SCAN_FOR_MODULES FALSE)
+
 add_library(bf-jit
     "src/bf-jit.cpp"
     "include/bf-jit.hpp"
