@@ -53,10 +53,14 @@ private:
     void* func_start_addr = nullptr;
     void* func_end_addr = nullptr;
 };
+struct jit_compiler_config {
+    const void* output_fn = nullptr;
+    const void* input_fn = nullptr;
+};
 
 std::vector<ir_token> parse(std::string_view code) noexcept;
 
-jit_function compile(const std::vector<ir_token>& tokens) noexcept;
+jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_config& cfg = {}) noexcept;
 
 }
 

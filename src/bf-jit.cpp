@@ -217,20 +217,23 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
                 tokens.emplace_back(offset, left_paren);
             }
             can_optimize_multiplication = false;
+        } else {
+            // ignore other symbols
+            i += 1;
         }
     }
     return tokens;
 }
 
-jit_function compile(const std::vector<ir_token>& tokens) noexcept {
-    jit_function jit_func{4096};
+jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_config& cfg) noexcept {
+    jit_function jit_func{8192};
 
     raw_memory_span code_mem{jit_func.addr(), jit_func.size_region()};
 
-    void* const putchar_addr = code_mem.current();
-    code_mem.write(std::bit_cast<std::uintptr_t>(&std::putchar));
-    void* const getchar_addr = code_mem.current();
-    code_mem.write(std::bit_cast<std::uintptr_t>(&std::getchar));
+    const void* const output_fn_addr = code_mem.current();
+    code_mem.write(reinterpret_cast<std::uintptr_t>(cfg.output_fn == nullptr ? &std::putchar : cfg.output_fn));
+    const void* const input_fn_addr = code_mem.current();
+    code_mem.write(reinterpret_cast<std::uintptr_t>(cfg.input_fn == nullptr ? &std::getchar : cfg.input_fn));
 
     jit_func.set_function_start(code_mem.current());
 
@@ -278,10 +281,10 @@ jit_function compile(const std::vector<ir_token>& tokens) noexcept {
                 code_mem.write(std::byte{0x0F}, std::byte{0xB6}, std::byte{0x8F}, std::int32_t{token.offset});
             }
             // call [rip + offset putchar_addr]
-            code_mem.write(std::byte{0xFF}, std::byte{0x15}, static_cast<std::int32_t>(code_mem.current_offset_to(putchar_addr) - 6));
+            code_mem.write(std::byte{0xFF}, std::byte{0x15}, static_cast<std::int32_t>(code_mem.current_offset_to(output_fn_addr) - 6));
         } else if (token.type == input) {
             // call [rip + offset getchar_addr]
-            code_mem.write(std::byte{0xFF}, std::byte{0x15}, static_cast<std::int32_t>(code_mem.current_offset_to(getchar_addr) - 6));
+            code_mem.write(std::byte{0xFF}, std::byte{0x15}, static_cast<std::int32_t>(code_mem.current_offset_to(input_fn_addr) - 6));
             if (token.offset == 0) {
                 // mov byte ptr [rdi], al
                 code_mem.write(std::byte{0x88}, std::byte{0x07});
