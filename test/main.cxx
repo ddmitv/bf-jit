@@ -19,7 +19,8 @@ namespace snitch {
         case right_paren: return append(ss, "right_paren@", tok.offset);
         case left_paren: return append(ss, "left_paren@", tok.offset);
         case set_value: return append(ss, "set_value(", tok.value, ")@", tok.offset);
-        case mul_value: return append(ss, "mul_value(*", tok.value, ", @", tok.src_offset, ")@", tok.offset);
+        case mul_value: return append(ss, "mul_value(", tok.value, ")@", tok.offset);
+        case mul_prolog: return append(ss, "mul_prolog@", tok.offset);
         default: return false;
         }
     }
@@ -429,23 +430,39 @@ TEST_CASE("optimized", "[parse]") {
     }});
     CHECK_THAT(bfjit::parse("+++[>+>+++<<-]"), check_ir_tokens{{
         {0, add_value, 3},
-        {1, mul_value, 1, 0},
-        {2, mul_value, 3, 0},
+        {0, mul_prolog},
+        {1, mul_value, 1},
+        {2, mul_value, 3},
         {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("+[>+<-]"), check_ir_tokens{{
         {0, add_value, 1},
-        {1, mul_value, 1, 0},
+        {0, mul_prolog},
+        {1, mul_value, 1},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+[-+>+<-]"), check_ir_tokens{{
+        {0, add_value, 1},
+        {0, mul_prolog},
+        {1, mul_value, 1},
+        {0, set_value, 0},
+    }});
+    CHECK_THAT(bfjit::parse("+[-+>+<-]"), check_ir_tokens{{
+        {0, add_value, 1},
+        {0, mul_prolog},
+        {1, mul_value, 1},
         {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("+[->>+<<]"), check_ir_tokens{{
         {0, add_value, 1},
-        {2, mul_value, 1, 0},
+        {0, mul_prolog},
+        {2, mul_value, 1},
         {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("+[->--<+-]"), check_ir_tokens{{
         {0, add_value, 1},
-        {1, mul_value, 254, 0},
+        {0, mul_prolog},
+        {1, mul_value, 254},
         {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("+++>+<[>+-<-]"), check_ir_tokens{{
@@ -456,13 +473,22 @@ TEST_CASE("optimized", "[parse]") {
     CHECK_THAT(bfjit::parse("+++>+<[>+-<>>+<<-]"), check_ir_tokens{{
         {0, add_value, 3},
         {1, add_value, 1},
-        {2, mul_value, 1, 0},
+        {0, mul_prolog},
+        {2, mul_value, 1},
         {0, set_value, 0},
     }});
     CHECK_THAT(bfjit::parse("[-]+++[>+++++<-]>"), check_ir_tokens{{
         {0, set_value, 3},
-        {1, mul_value, 5, 0},
+        {0, mul_prolog},
+        {1, mul_value, 5},
         {0, set_value, 0}
+    }});
+    CHECK_THAT(bfjit::parse(">+++[>>+++++>+<<<-]>"), check_ir_tokens{{
+        {1, add_value, 3},
+        {1, mul_prolog},
+        {3, mul_value, 5},
+        {4, mul_value, 1},
+        {1, set_value, 0}
     }});
 }
 

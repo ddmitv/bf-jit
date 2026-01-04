@@ -17,12 +17,12 @@ struct ir_token {
 
         set_value,
         mul_value,
+        mul_prolog,
     };
 
     std::int16_t offset = 0;
     token_type type;
     std::uint8_t value = 0;
-    std::int16_t src_offset = 0;
 
     bool operator==(const ir_token&) const = default;
 };
