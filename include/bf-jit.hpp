@@ -6,7 +6,7 @@
 
 namespace bfjit {
 
-struct ir_token {
+struct alignas(4) ir_token {
     enum class token_type : std::uint8_t {
         move_ptr,
         add_value,
