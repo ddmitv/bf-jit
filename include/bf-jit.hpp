@@ -27,6 +27,19 @@ struct alignas(4) ir_token {
     bool operator==(const ir_token&) const = default;
 };
 
+class bf_memory {
+public:
+    bf_memory(std::size_t cells_num, std::size_t origin_offset = 0);
+    ~bf_memory();
+
+    void* buffer_ptr() const noexcept { return bf_buffer_origin; }
+
+private:
+    void* alloc_addr = nullptr;
+    std::size_t alloc_size = 0;
+    void* bf_buffer_origin = nullptr;
+};
+
 class jit_function {
 public:
     jit_function(std::size_t allocation_size);

@@ -2,6 +2,8 @@
 #include <cassert>
 #include <array>
 #include <bit>
+#include <span>
+#include <stdexcept>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -59,9 +61,42 @@ public:
     }
 };
 
+constexpr std::size_t page_size = 4096;
+
+std::size_t ceil_to_page_size(std::size_t n) {
+    assert(std::has_single_bit(page_size));
+    return (n + page_size - 1) & ~(page_size - 1);
+}
+
 }
 
 namespace bfjit {
+
+bf_memory::bf_memory(std::size_t cells_num, std::size_t origin_offset) {
+    const std::size_t guard_zone_size = page_size * 1;
+
+    const std::size_t data_zone_size = ceil_to_page_size(cells_num);
+    const std::size_t final_size = guard_zone_size + data_zone_size + guard_zone_size;
+    alloc_size = final_size;
+    alloc_addr = VirtualAlloc(nullptr, final_size, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
+    assert(alloc_addr != nullptr);
+
+    void* const data_zone_ptr = static_cast<std::byte*>(alloc_addr) + guard_zone_size;
+    void* const right_guard_zone_ptr = static_cast<std::byte*>(alloc_addr) + final_size - guard_zone_size;
+
+    DWORD old_protect{};
+    if (VirtualProtect(data_zone_ptr, data_zone_size, PAGE_READWRITE, &old_protect) == 0) {
+        assert(false);
+    }
+    bf_buffer_origin = static_cast<std::byte*>(data_zone_ptr) + origin_offset;
+    assert(bf_buffer_origin < right_guard_zone_ptr);
+}
+
+bf_memory::~bf_memory() {
+    if (VirtualFree(alloc_addr, 0, MEM_RELEASE) == 0) {
+        assert(false);
+    }
+}
 
 jit_function::jit_function(std::size_t allocation_size) {
     alloc_size = allocation_size;
@@ -79,7 +114,8 @@ void jit_function::allow_function_execution() {
     assert(func_end_addr != nullptr);
 
     DWORD old_protect{};
-    if (VirtualProtect(func_start_addr, ptr_diff<std::size_t>(func_end_addr, func_start_addr), PAGE_EXECUTE_READ, &old_protect) == 0) {
+    const std::size_t func_bytes_size = ptr_diff<std::size_t>(func_end_addr, func_start_addr);
+    if (VirtualProtect(func_start_addr, func_bytes_size, PAGE_EXECUTE_READ, &old_protect) == 0) {
         assert(false);
     }
 }
