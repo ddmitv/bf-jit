@@ -3,6 +3,7 @@
 #include <string_view>
 #include <vector>
 #include <cstdint>
+#include <exception>
 
 namespace bfjit {
 
@@ -70,8 +71,12 @@ struct jit_compiler_config {
     const void* output_fn = nullptr;
     const void* input_fn = nullptr;
 };
+class [[nodiscard]] parse_error : public std::exception {
+public:
+    explicit parse_error(const char* const msg) : std::exception(msg) {}
+};
 
-std::vector<ir_token> parse(std::string_view code) noexcept;
+std::vector<ir_token> parse(std::string_view code);
 
 jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_config& cfg = {}) noexcept;
 

@@ -492,6 +492,14 @@ TEST_CASE("optimized", "[parse]") {
     }});
 }
 
+TEST_CASE("invalid", "[parsing]") {
+    CHECK_THROWS_AS(bfjit::parse("["), bfjit::parse_error);
+    CHECK_THROWS_AS(bfjit::parse("]"), bfjit::parse_error);
+
+    CHECK_THROWS_AS(bfjit::parse("+++++[>+++++++>++<<-]>.>.["), bfjit::parse_error);
+    CHECK_THROWS_AS(bfjit::parse("+++++[>+++++++>++<<-]>.>.]["), bfjit::parse_error);
+}
+
 TEST_CASE("general", "[executing]") {
     using snitch::matchers::check_bf_array_state;
 

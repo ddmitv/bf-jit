@@ -4,6 +4,7 @@
 #include <bit>
 #include <span>
 #include <stdexcept>
+#include <system_error>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -68,6 +69,10 @@ std::size_t ceil_to_page_size(std::size_t n) {
     return (n + page_size - 1) & ~(page_size - 1);
 }
 
+[[noreturn]] void throw_system_error(DWORD err_code, const char* context) {
+    throw std::system_error(static_cast<int>(err_code), std::system_category(), context);
+}
+
 }
 
 namespace bfjit {
@@ -79,70 +84,83 @@ bf_memory::bf_memory(std::size_t cells_num, std::size_t origin_offset) {
     const std::size_t final_size = guard_zone_size + data_zone_size + guard_zone_size;
     alloc_size = final_size;
     alloc_addr = VirtualAlloc(nullptr, final_size, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
-    assert(alloc_addr != nullptr);
+    if (alloc_addr == nullptr) {
+        throw_system_error(GetLastError(), "VirtualAlloc failed");
+    }
 
     void* const data_zone_ptr = static_cast<std::byte*>(alloc_addr) + guard_zone_size;
-    void* const right_guard_zone_ptr = static_cast<std::byte*>(alloc_addr) + final_size - guard_zone_size;
+    [[maybe_unused]] void* const right_guard_zone_ptr = static_cast<std::byte*>(alloc_addr) + final_size - guard_zone_size;
 
     DWORD old_protect{};
     if (VirtualProtect(data_zone_ptr, data_zone_size, PAGE_READWRITE, &old_protect) == 0) {
-        assert(false);
+        const DWORD last_err = GetLastError();
+        VirtualFree(alloc_addr, 0, MEM_RELEASE);
+        throw_system_error(last_err, "VirtualProtect failed in bfjit::bf_memory::bf_memory(std::size_t, std::size_t)");
     }
     bf_buffer_origin = static_cast<std::byte*>(data_zone_ptr) + origin_offset;
-    assert(bf_buffer_origin < right_guard_zone_ptr);
+    if (bf_buffer_origin >= right_guard_zone_ptr) {
+        VirtualFree(alloc_addr, 0, MEM_RELEASE);
+        throw std::out_of_range("buffer origin offset is out of bounds");
+    }
 }
 
 bf_memory::~bf_memory() {
-    if (VirtualFree(alloc_addr, 0, MEM_RELEASE) == 0) {
-        assert(false);
-    }
+    [[maybe_unused]] const BOOL res = VirtualFree(alloc_addr, 0, MEM_RELEASE);
+    assert(res != 0);
 }
 
 jit_function::jit_function(std::size_t allocation_size) {
     alloc_size = allocation_size;
     alloc_addr = VirtualAlloc(nullptr, allocation_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-}
-
-jit_function::~jit_function() {
-    if (VirtualFree(alloc_addr, 0, MEM_RELEASE) == 0) {
-        assert(false);
+    if (alloc_addr == nullptr) {
+        throw_system_error(GetLastError(), "VirtualAlloc failed in bfjit::jit_function::jit_function(std::size_t)");
     }
 }
 
+jit_function::~jit_function() {
+    [[maybe_unused]] const BOOL res = VirtualFree(alloc_addr, 0, MEM_RELEASE);
+    assert(res != 0);
+}
+
 void jit_function::allow_function_execution() {
-    assert(func_start_addr != nullptr);
-    assert(func_end_addr != nullptr);
+    if (func_start_addr == nullptr || func_end_addr == nullptr) {
+        throw std::logic_error("function boundaries not set");
+    }
 
     DWORD old_protect{};
     const std::size_t func_bytes_size = ptr_diff<std::size_t>(func_end_addr, func_start_addr);
     if (VirtualProtect(func_start_addr, func_bytes_size, PAGE_EXECUTE_READ, &old_protect) == 0) {
-        assert(false);
+        throw_system_error(GetLastError(), "VirtualProtect failed in bfjit::jit_function::allow_function_execution()");
     }
 }
 
 void jit_function::set_function_start(void* start_addr) {
     if (start_addr < alloc_addr || start_addr >= alloc_addr_end()) {
-        assert(false);
+        throw std::out_of_range("function start address is out of allocated memory bounds");
     }
     func_start_addr = start_addr;
 }
 
 void jit_function::set_funciton_end(void* end_addr) {
     if (end_addr < alloc_addr || end_addr >= alloc_addr_end()) {
-        assert(false);
+        throw std::out_of_range("function end address is out of allocated memory bounds");
     }
     func_end_addr = end_addr;
 }
 
 void jit_function::run(std::uint8_t* bf_array) const {
-    assert(bf_array != nullptr);
-    assert(func_start_addr != nullptr);
+    if (bf_array == nullptr) {
+        throw std::invalid_argument("bf_array cannot be null");
+    }
+    if (func_start_addr == nullptr || func_end_addr == nullptr) {
+        throw std::logic_error("function boundaries not set");
+    }
 
     const auto jit_func = reinterpret_cast<void(*)(std::uint8_t*)>(func_start_addr);
     jit_func(bf_array);
 }
 
-std::vector<ir_token> parse(std::string_view code) noexcept {
+std::vector<ir_token> parse(std::string_view code) {
     using enum ir_token::token_type;
 
     const auto normalize_index = [&](std::size_t idx) {
@@ -206,6 +224,9 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
             can_optimize_multiplication = true;
             loop_counter_cell_add = 0;
         } else if (code[i] == ']') {
+            if (jump_move_ptr_offsets.empty()) {
+                throw parse_error{"unmatched ["};
+            }
             const std::int16_t old_offset = offset;
             offset = jump_move_ptr_offsets.back();
             jump_move_ptr_offsets.pop_back();
@@ -261,7 +282,9 @@ std::vector<ir_token> parse(std::string_view code) noexcept {
             i += 1;
         }
     }
-    assert(jump_move_ptr_offsets.size() == 0);
+    if (jump_move_ptr_offsets.size() != 0) {
+        throw parse_error{"unmatched ]"};
+    }
     return tokens;
 }
 
