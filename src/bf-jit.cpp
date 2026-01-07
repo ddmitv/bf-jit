@@ -528,6 +528,9 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
     code_mem.write(std::byte{0xC3});
 
     jit_func.set_funciton_end(code_mem.current());
+    // note: since the generator code only runs in x86_64 and x86_64 usually have
+    // seperate caches for instructions (I-cache) and data (D-cache) call to may be omitted FlushInstructionCache
+    // (let's hope this doesn't break anything in the future)
     jit_func.allow_function_execution();
     return jit_func;
 }
