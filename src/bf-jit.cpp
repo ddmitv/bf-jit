@@ -50,6 +50,11 @@ public:
             advance_bytes(addr, sizeof(args));
         }(), ...);
     }
+    template<std::size_t Alignment>
+    void align_to() {
+        static_assert(std::has_single_bit(Alignment));
+        current_ptr = reinterpret_cast<std::uint8_t*>((reinterpret_cast<std::uintptr_t>(current_ptr) + Alignment - 1) & ~(Alignment - 1));
+    }
 
     std::intptr_t current_offset_to(const void* const ptr) const noexcept {
         return reinterpret_cast<std::intptr_t>(ptr) - reinterpret_cast<std::intptr_t>(current_ptr);
@@ -298,10 +303,10 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
     const void* const input_fn_addr = code_mem.current();
     code_mem.write(reinterpret_cast<std::uintptr_t>(cfg.input_fn == nullptr ? &std::getchar : cfg.input_fn));
 
-    jit_func.set_function_start(code_mem.current());
-
     std::vector<std::byte*> jump_op_addrs;
 
+    code_mem.align_to<32>(); // avoid I-caching first bytes required for output_fn and input_fn pointers
+    jit_func.set_function_start(code_mem.current());
     // push rax
     code_mem.write(std::byte{0x50}); // ensure stack is 16-byte aligned
     // mov rdi, rcx
@@ -384,15 +389,48 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
                 // cmp byte ptr [rdi + disp32], 0
                 code_mem.write(std::byte{0x80}, std::byte{0xBF}, std::int32_t{token.offset}, std::byte{0x00});
             }
+            assert(!jump_op_addrs.empty());
             const auto loop_start_addr = jump_op_addrs.back();
             jump_op_addrs.pop_back();
 
-            const std::ptrdiff_t jump_instr_disp = (code_mem.current_byte() - loop_start_addr) + 6;
-            assert(std::in_range<std::int32_t>(jump_instr_disp));
+            const std::ptrdiff_t jump_width = code_mem.current_byte() - loop_start_addr;
 
-            code_mem.write_at(loop_start_addr - 4, static_cast<std::int32_t>(jump_instr_disp));
-            // jnz rel32
-            code_mem.write(std::byte{0x0F}, std::byte{0x85}, static_cast<std::int32_t>(-jump_instr_disp));
+            // we need to find where the most optimal size of jump instruction can be used.
+            // in x86_64 jump instruction have two variants: short and near.
+            // short jump is be encoded with 2 bytes and near jump is with 6 bytes.
+            // 
+            // let H be the distance between end of last jump instruction and start of current jump instruction,
+            // let K be the size of current jump instruction and let X be jump dispatch.
+            // {last jump} ==================== {current jump}
+            //             { ------- H ------ } { --- K ---- }
+            //             { ------------- X --------------- }
+            // thus, X = H + K.
+            // since K is the size of jump instruction, 
+            //     { 2, if X <= 128;
+            // K = { 6, if X > 128.
+            // which gives us a recursive equation (because X is used in K definition, and in X definition, K is used)
+            // case 1: X <= 128
+            // X = H + 2 -> H + 2 <= 128 <=> H <= 126
+            // case 2: X > 128
+            // X = H + 6 -> H + 6 > 128 <=> H > 122
+            // in interval (122, 126] exists two solutions.
+            // lets pick the most optimal one: case 1.
+            // and, the final equation becomes:
+            //     { H + 2, if H <= 126;
+            // X = { H + 6, if H > 126.
+            const bool is_short_jump = jump_width <= 126;
+            const std::ptrdiff_t jump_disp = is_short_jump ? jump_width + 2 : jump_width + 6;
+
+            code_mem.write_at(loop_start_addr - 4, static_cast<std::int32_t>(jump_disp));
+            if (is_short_jump) {
+                assert(std::in_range<std::int8_t>(-jump_disp));
+                // jnz rel8
+                code_mem.write(std::byte{0x75}, static_cast<std::int8_t>(-jump_disp));
+            } else {
+                assert(std::in_range<std::int32_t>(-jump_disp));
+                // jnz rel32
+                code_mem.write(std::byte{0x0F}, std::byte{0x85}, static_cast<std::int32_t>(-jump_disp));
+            }
         } else if (token.type == set_value) {
             if (token.offset == 0) {
                 // mov byte ptr [rdi], imm8
