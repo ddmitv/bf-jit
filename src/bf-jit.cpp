@@ -289,7 +289,7 @@ std::vector<ir_token> parse(std::string_view code) {
 }
 
 jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_config& cfg) noexcept {
-    jit_function jit_func{8192};
+    jit_function jit_func{16384};
 
     raw_memory_span code_mem{jit_func.addr(), jit_func.size_region()};
 

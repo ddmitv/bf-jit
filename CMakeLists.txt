@@ -25,3 +25,4 @@ target_compile_features(bf-jit PUBLIC cxx_std_20)
 util_add_warnings(bf-jit)
 
 add_subdirectory(test)
+add_subdirectory(cli)

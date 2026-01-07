@@ -33,7 +33,7 @@ public:
     bf_memory(std::size_t cells_num, std::size_t origin_offset = 0);
     ~bf_memory();
 
-    void* buffer_ptr() const noexcept { return bf_buffer_origin; }
+    std::uint8_t* buffer_ptr() const noexcept { return static_cast<std::uint8_t*>(bf_buffer_origin); }
 
 private:
     void* alloc_addr = nullptr;
