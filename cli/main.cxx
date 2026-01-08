@@ -3,6 +3,7 @@
 #include <cassert>
 #include <memory>
 #include <string>
+#include <cstdio>
 
 #include <bf-jit.hpp>
 
@@ -23,6 +24,10 @@ public:
 };
 
 int main(int argc, const char** argv) {
+    static alignas(64) char output_buffer[32 * 1024];
+    [[maybe_unused]] const int setvbuf_res = std::setvbuf(stdout, output_buffer, _IOFBF, sizeof(output_buffer));
+    assert(setvbuf_res == 0);
+
     if (argc >= 2) {
         const char* const file_path = argv[1];
         const smart_handle file_handle = CreateFileA(file_path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
@@ -43,11 +48,14 @@ int main(int argc, const char** argv) {
         jit_fn.run(memory.buffer_ptr());
     } else {
         const HANDLE stdin_handle = GetStdHandle(STD_INPUT_HANDLE);
+        if (stdin_handle == INVALID_HANDLE_VALUE) {
+            assert(false);
+        }
         DWORD bytes_read{};
         std::string bf_code;
         bf_code.reserve(4096);
 
-        static char read_buffer[4096];
+        static alignas(64) char read_buffer[4096];
 
         [[maybe_unused]] DWORD console_mode{};
         if (GetConsoleMode(stdin_handle, &console_mode) != 0) {
@@ -69,4 +77,5 @@ int main(int argc, const char** argv) {
 
         jit_fn.run(memory.buffer_ptr());
     }
+    std::fflush(stdout);
 }
