@@ -294,7 +294,8 @@ std::vector<ir_token> parse(std::string_view code) {
 }
 
 jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_config& cfg) noexcept {
-    jit_function jit_func{16384};
+    const std::size_t func_allocation_size = tokens.size() * 15 /*max token size: mul_value(+-7)@disp32*/ + 64 /*function data, prologue and epilogue*/;
+    jit_function jit_func{func_allocation_size};
 
     raw_memory_span code_mem{jit_func.addr(), jit_func.size_region()};
 
@@ -307,8 +308,9 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
 
     code_mem.align_to<32>(); // avoid I-caching first bytes required for output_fn and input_fn pointers
     jit_func.set_function_start(code_mem.current());
-    // push rax
-    code_mem.write(std::byte{0x50}); // ensure stack is 16-byte aligned
+    // ensure stack is 16-byte aligned + allocate 32 bytes for shadow space
+    // sub rsp, 40
+    code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xEC}, std::int8_t{40});
     // mov rdi, rcx
     code_mem.write(std::byte{0x48}, std::byte{0x89}, std::byte{0xCF}); // copy first function argument (rcx) to nonvolatile register (rdi)
     for (const auto& token : tokens) {
@@ -560,8 +562,8 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
             }
         }
     }
-    // pop rax
-    code_mem.write(std::byte{0x58});
+    // add rsp, 40
+    code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xC4}, std::int8_t{40});
     // ret
     code_mem.write(std::byte{0xC3});
 
