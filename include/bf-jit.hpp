@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdint>
 #include <exception>
+#include <stdexcept>
 
 namespace bfjit {
 
@@ -68,12 +69,12 @@ private:
     void* func_end_addr = nullptr;
 };
 struct jit_compiler_config {
-    const void* output_fn = nullptr;
-    const void* input_fn = nullptr;
+    void (*output_fn)(char) = nullptr;
+    char (*input_fn)() = nullptr;
 };
-class [[nodiscard]] parse_error : public std::exception {
+class [[nodiscard]] parse_error : public std::runtime_error {
 public:
-    explicit parse_error(const char* const msg) : std::exception(msg) {}
+    explicit parse_error(const char* const msg) : std::runtime_error(msg) {}
 };
 
 std::vector<ir_token> parse(std::string_view code);

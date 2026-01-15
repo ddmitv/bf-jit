@@ -3,11 +3,21 @@
 #include <array>
 #include <bit>
 #include <span>
+#include <cstring>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
-#define WIN32_LEAN_AND_MEAN
-#include <Windows.h>
+#if __has_include(<Windows.h>)
+    #define WIN32_LEAN_AND_MEAN
+    #include <Windows.h>
+    #define PLATFORM_WINDOWS 1
+    #define PLATFORM_LINUX 0
+#else
+    #include <sys/mman.h>
+    #define PLATFORM_WINDOWS 0
+    #define PLATFORM_LINUX 1
+#endif
 
 namespace {
 
@@ -70,12 +80,86 @@ public:
 constexpr std::size_t page_size = 4096;
 
 std::size_t ceil_to_page_size(std::size_t n) {
-    assert(std::has_single_bit(page_size));
+    static_assert(std::has_single_bit(page_size));
     return (n + page_size - 1) & ~(page_size - 1);
 }
+[[maybe_unused]] void page_align_ptr(void*& ptr, std::size_t& size) {
+    static_assert(std::has_single_bit(page_size));
+    const std::uintptr_t intptr = reinterpret_cast<std::uintptr_t>(ptr);
+    const std::uintptr_t aligned_intptr = intptr & ~std::uintptr_t(page_size - 1);
+    const std::uintptr_t diff = intptr - aligned_intptr;
+    size += diff;
+    ptr = reinterpret_cast<void*>(aligned_intptr);
+}
 
-[[noreturn]] void throw_system_error(DWORD err_code, const char* context) {
+#if PLATFORM_LINUX
+using sys_error_type = int;
+#define SYS_VIRTUAL_ALLOC_FAILED MAP_FAILED
+#elif PLATFORM_WINDOWS
+using sys_error_type = DWORD;
+#define SYS_VIRTUAL_ALLOC_FAILED nullptr
+#endif
+
+[[noreturn]] void throw_system_error(sys_error_type err_code, const char* context) {
     throw std::system_error(static_cast<int>(err_code), std::system_category(), context);
+}
+
+sys_error_type sys_get_last_error() noexcept {
+#if PLATFORM_LINUX
+    return errno;
+#elif PLATFORM_WINDOWS
+    return ::GetLastError();
+#endif
+}
+
+enum class page_prot {
+    no_access,
+    read_write,
+    execute,
+};
+consteval auto native_prot_flags(page_prot prot) {
+#if PLATFORM_LINUX
+    switch (prot) {
+    case page_prot::no_access: return PROT_NONE;
+    case page_prot::read_write: return PROT_READ | PROT_WRITE;
+    case page_prot::execute: return PROT_READ | PROT_EXEC;
+    }
+#elif PLATFORM_WINDOWS
+    switch (prot) {
+    case page_prot::no_access: return PAGE_NOACCESS;
+    case page_prot::read_write: return PAGE_READWRITE;
+    case page_prot::execute: return PAGE_EXECUTE_READ;
+    }
+#endif
+}
+
+template<page_prot prot>
+void* sys_virtual_alloc(std::size_t length) noexcept {
+#if PLATFORM_LINUX
+    return ::mmap(nullptr, length, native_prot_flags(prot), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#elif PLATFORM_WINDOWS
+    return ::VirtualAlloc(nullptr, length, MEM_COMMIT | MEM_RESERVE, native_prot_flags(prot));
+#endif
+}
+
+template<page_prot prot>
+bool sys_memory_protect(void* addr, std::size_t size) noexcept {
+#if PLATFORM_LINUX
+    // for linux, addr must be aligned to a page boundary
+    page_align_ptr(addr, size);
+    return ::mprotect(addr, size, native_prot_flags(prot)) != -1;
+#elif PLATFORM_WINDOWS
+    DWORD old_protect{};
+    return ::VirtualProtect(addr, size, native_prot_flags(prot), &old_protect) != 0;
+#endif
+}
+
+bool sys_virtual_dealloc(void* addr, [[maybe_unused]] std::size_t size) noexcept {
+#if PLATFORM_LINUX
+    return ::munmap(addr, size) == 0;
+#elif PLATFORM_WINDOWS
+    return ::VirtualFree(addr, 0, MEM_RELEASE) != 0;
+#endif
 }
 
 }
@@ -88,54 +172,51 @@ bf_memory::bf_memory(std::size_t cells_num, std::size_t origin_offset) {
     const std::size_t data_zone_size = ceil_to_page_size(cells_num);
     const std::size_t final_size = guard_zone_size + data_zone_size + guard_zone_size;
     alloc_size = final_size;
-    alloc_addr = VirtualAlloc(nullptr, final_size, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
-    if (alloc_addr == nullptr) {
-        throw_system_error(GetLastError(), "VirtualAlloc failed");
+    alloc_addr = sys_virtual_alloc<page_prot::no_access>(final_size);
+    if (alloc_addr == SYS_VIRTUAL_ALLOC_FAILED) {
+        throw_system_error(sys_get_last_error(), "memory allocation failed");
     }
 
     void* const data_zone_ptr = static_cast<std::byte*>(alloc_addr) + guard_zone_size;
     [[maybe_unused]] void* const right_guard_zone_ptr = static_cast<std::byte*>(alloc_addr) + final_size - guard_zone_size;
 
-    DWORD old_protect{};
-    if (VirtualProtect(data_zone_ptr, data_zone_size, PAGE_READWRITE, &old_protect) == 0) {
-        const DWORD last_err = GetLastError();
-        VirtualFree(alloc_addr, 0, MEM_RELEASE);
-        throw_system_error(last_err, "VirtualProtect failed in bfjit::bf_memory::bf_memory(std::size_t, std::size_t)");
+    if (!sys_memory_protect<page_prot::read_write>(data_zone_ptr, data_zone_size)) {
+        const sys_error_type last_err = sys_get_last_error();
+        sys_virtual_dealloc(alloc_addr, alloc_size);
+        throw_system_error(last_err, "memory protection failed");
     }
     bf_buffer_origin = static_cast<std::byte*>(data_zone_ptr) + origin_offset;
     if (bf_buffer_origin >= right_guard_zone_ptr) {
-        VirtualFree(alloc_addr, 0, MEM_RELEASE);
+        sys_virtual_dealloc(alloc_addr, alloc_size);
         throw std::out_of_range("buffer origin offset is out of bounds");
     }
 }
 
 bf_memory::~bf_memory() {
-    [[maybe_unused]] const BOOL res = VirtualFree(alloc_addr, 0, MEM_RELEASE);
-    assert(res != 0);
+    [[maybe_unused]] const bool res = sys_virtual_dealloc(alloc_addr, alloc_size);
+    assert(res);
 }
 
 jit_function::jit_function(std::size_t allocation_size) {
     alloc_size = allocation_size;
-    alloc_addr = VirtualAlloc(nullptr, allocation_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (alloc_addr == nullptr) {
-        throw_system_error(GetLastError(), "VirtualAlloc failed in bfjit::jit_function::jit_function(std::size_t)");
+    alloc_addr = sys_virtual_alloc<page_prot::read_write>(allocation_size);
+    if (alloc_addr == SYS_VIRTUAL_ALLOC_FAILED) {
+        throw_system_error(sys_get_last_error(), "memory allocation failed");
     }
 }
 
 jit_function::~jit_function() {
-    [[maybe_unused]] const BOOL res = VirtualFree(alloc_addr, 0, MEM_RELEASE);
-    assert(res != 0);
+    [[maybe_unused]] const bool res = sys_virtual_dealloc(alloc_addr, alloc_size);
+    assert(res);
 }
 
 void jit_function::allow_function_execution() {
     if (func_start_addr == nullptr || func_end_addr == nullptr) {
         throw std::logic_error("function boundaries not set");
     }
-
-    DWORD old_protect{};
     const std::size_t func_bytes_size = ptr_diff<std::size_t>(func_end_addr, func_start_addr);
-    if (VirtualProtect(func_start_addr, func_bytes_size, PAGE_EXECUTE_READ, &old_protect) == 0) {
-        throw_system_error(GetLastError(), "VirtualProtect failed in bfjit::jit_function::allow_function_execution()");
+    if (!sys_memory_protect<page_prot::execute>(func_start_addr, func_bytes_size)) {
+        throw_system_error(sys_get_last_error(), "memory protection failed");
     }
 }
 
@@ -297,22 +378,34 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
     const std::size_t func_allocation_size = tokens.size() * 15 /*max token size: mul_value(+-7)@disp32*/ + 64 /*function data, prologue and epilogue*/;
     jit_function jit_func{func_allocation_size};
 
+    const void* const output_fn = cfg.output_fn == nullptr ?
+        reinterpret_cast<const void*>(&std::putchar) : reinterpret_cast<const void*>(cfg.output_fn);
+    const void* const input_fn = cfg.input_fn == nullptr ?
+        reinterpret_cast<const void*>(&std::getchar) : reinterpret_cast<const void*>(cfg.input_fn);
+
     raw_memory_span code_mem{jit_func.addr(), jit_func.size_region()};
 
     const void* const output_fn_addr = code_mem.current();
-    code_mem.write(reinterpret_cast<std::uintptr_t>(cfg.output_fn == nullptr ? &std::putchar : cfg.output_fn));
+    code_mem.write(reinterpret_cast<std::uintptr_t>(output_fn));
     const void* const input_fn_addr = code_mem.current();
-    code_mem.write(reinterpret_cast<std::uintptr_t>(cfg.input_fn == nullptr ? &std::getchar : cfg.input_fn));
+    code_mem.write(reinterpret_cast<std::uintptr_t>(input_fn));
 
     std::vector<std::byte*> jump_op_addrs;
 
     code_mem.align_to<32>(); // avoid I-caching first bytes required for output_fn and input_fn pointers
     jit_func.set_function_start(code_mem.current());
+#if PLATFORM_WINDOWS
     // ensure stack is 16-byte aligned + allocate 32 bytes for shadow space
     // sub rsp, 40
     code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xEC}, std::int8_t{40});
+    // copy first function argument (rcx) to nonvolatile register (rdi)
     // mov rdi, rcx
-    code_mem.write(std::byte{0x48}, std::byte{0x89}, std::byte{0xCF}); // copy first function argument (rcx) to nonvolatile register (rdi)
+    code_mem.write(std::byte{0x48}, std::byte{0x89}, std::byte{0xCF});
+#elif PLATFORM_LINUX
+    // ensure stack is 16-byte aligned
+    // sub rsp, 8
+    code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xEC}, std::int8_t{8});
+#endif
     for (const auto& token : tokens) {
         using enum ir_token::token_type;
 
@@ -562,14 +655,19 @@ jit_function compile(const std::vector<ir_token>& tokens, const jit_compiler_con
             }
         }
     }
+#if PLATFORM_WINDOWS
     // add rsp, 40
     code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xC4}, std::int8_t{40});
+#elif PLATFORM_LINUX
+    // add rsp, 8
+    code_mem.write(std::byte{0x48}, std::byte{0x83}, std::byte{0xC4}, std::int8_t{8});
+#endif
     // ret
     code_mem.write(std::byte{0xC3});
 
     jit_func.set_funciton_end(code_mem.current());
     // note: since the generator code only runs in x86_64 and x86_64 usually have
-    // seperate caches for instructions (I-cache) and data (D-cache) call to may be omitted FlushInstructionCache
+    // seperate caches for instructions (I-cache) and data (D-cache) call to may be omitted FlushInstructionCache/__builtin___clear_cache
     // (let's hope this doesn't break anything in the future)
     jit_func.allow_function_execution();
     return jit_func;

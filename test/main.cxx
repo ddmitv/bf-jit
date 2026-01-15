@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 #include <cassert>
+#include <cstring>
 
 // https://esolangs.org/wiki/Brainfuck_algorithms
 // https://esolangs.org/wiki/Brainfuck
@@ -226,8 +227,14 @@ std::string_view io_exec_bf(std::string_view input, std::string_view code) {
 
     const auto tokens = bfjit::parse(code);
     auto jit_fn = bfjit::compile(tokens, {
-        .output_fn = +[](char ch) { assert(output_chars_pos < sizeof(output_chars)); output_chars[output_chars_pos++] = ch; },
-        .input_fn = +[]() -> char { assert(input_chars_pos < sizeof(input_chars)); return input_chars[input_chars_pos++]; }
+        .output_fn = [](char ch) {
+            assert(output_chars_pos < sizeof(output_chars));
+            output_chars[output_chars_pos++] = ch;
+        },
+        .input_fn = []() -> char {
+            assert(input_chars_pos < sizeof(input_chars));
+            return input_chars[input_chars_pos++];
+        }
     });
     jit_fn.run(bf_array);
 

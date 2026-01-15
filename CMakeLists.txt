@@ -22,6 +22,10 @@ add_library(bf-jit
 )
 target_include_directories(bf-jit PUBLIC "include/")
 target_compile_features(bf-jit PUBLIC cxx_std_20)
+set_target_properties(bf-jit PROPERTIES
+    CXX_STANDARD_REQUIRED TRUE
+    CXX_EXTENSIONS FALSE
+)
 util_add_warnings(bf-jit)
 
 add_subdirectory(test)
